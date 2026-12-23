@@ -34,6 +34,10 @@ CONF_PORT = ha.CONF_PORT
 CONF_SESSION_LIMIT_DEFAULT_PROFILE = "session_limit_default_profile"
 CONF_SKIP_SCHEMA_VALIDATION = "skip_schema_validation"
 CONF_FORCE_SMART_CHARGING = "force_smart_charging"
+CONF_RECOVER_FINISHING_STATUS = "recover_finishing_status"
+CONF_RECOVER_FINISHING_START = "recover_finishing_start"
+CONF_RECOVER_FINISHING_AVAILABILITY = "recover_finishing_availability"
+CONF_RECOVER_FINISHING_RESET = "recover_finishing_reset"
 CONF_RESPONSE_TIMEOUT = "response_timeout"
 CONF_AUTHORIZATION_KEY = "authorization_key"
 CONF_SSL = "ssl"
@@ -58,6 +62,10 @@ DEFAULT_HOST = "0.0.0.0"
 DEFAULT_MAX_CURRENT = 32
 DEFAULT_NUM_CONNECTORS = 1
 DEFAULT_PORT = 9000
+DEFAULT_RECOVER_FINISHING_STATUS = True
+DEFAULT_RECOVER_FINISHING_START = True
+DEFAULT_RECOVER_FINISHING_AVAILABILITY = True
+DEFAULT_RECOVER_FINISHING_RESET = False
 DEFAULT_RESPONSE_TIMEOUT = 10
 DEFAULT_AUTHORIZATION_KEY = ""
 DEFAULT_SKIP_SCHEMA_VALIDATION = False
@@ -219,6 +227,12 @@ class ChargerSystemSettings:
     three_phase_supply: bool = DEFAULT_THREE_PHASE_SUPPLY
     # Seconds to wait for the charger to answer a request.
     response_timeout: int = DEFAULT_RESPONSE_TIMEOUT
+    # OCPP 1.6: what to try, in this order, when a start is requested while the
+    # connector is in Finishing (see ChargePoint._start_from_finishing).
+    recover_finishing_status: bool = DEFAULT_RECOVER_FINISHING_STATUS
+    recover_finishing_start: bool = DEFAULT_RECOVER_FINISHING_START
+    recover_finishing_availability: bool = DEFAULT_RECOVER_FINISHING_AVAILABILITY
+    recover_finishing_reset: bool = DEFAULT_RECOVER_FINISHING_RESET
     # Password the charger must send with HTTP Basic authentication (OCPP
     # Security Profile 1 and 2); empty means the charger is not authenticated.
     authorization_key: str = field(default=DEFAULT_AUTHORIZATION_KEY, repr=False)

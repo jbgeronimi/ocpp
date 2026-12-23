@@ -20,6 +20,7 @@ from websockets.asyncio.server import ServerConnection
 from websockets.exceptions import ConnectionClosed
 from websockets.protocol import State
 
+from ocpp.exceptions import OCPPError
 from ocpp.routing import on
 from ocpp.v16 import call, call_result
 from ocpp.v16.enums import (
@@ -96,6 +97,11 @@ def _to_message_trigger(name: str) -> MessageTrigger | None:
 _DEFAULT_LIMIT_AMPS = DEFAULT_MAX_CURRENT
 _DEFAULT_LIMIT_WATTS = 22000
 _REMOTE_START_PROFILE_BASE_ID = 4000
+
+# How long a step to get a connector out of Finishing may take to show an effect,
+# and how long the charger may take to come back after a reset, in seconds.
+FINISHING_STEP_WAIT = 15
+FINISHING_RESET_WAIT = 120
 
 # Limit connectors to prevent OOM in case a corrupted charger reports an invalid number.
 _MAX_CONNECTORS = 10
@@ -227,6 +233,14 @@ class ChargePoint(cp):
         self._smart_charging_lock = asyncio.Lock()
         # Connectors that have reported a status on the current connection.
         self._reported_connectors: set[int] = set()
+        # Set by every status report and transaction start, for the waits below.
+        self._state_reported = asyncio.Event()
+        self._status_reports: dict[int, int] = {}  # connector_id -> count
+        self._transaction_starts: dict[int, int] = {}  # connector_id -> count
+        # connector_id -> the start request working on a stuck Finishing state
+        self._recoveries: dict[int, object] = {}
+        # Connectors that a recovery made Inoperative and must make Operative.
+        self._recovery_inoperative: set[int] = set()
 
     # ------------------------------------------------------------------
     # Transaction identity, timing and containment (#2123)
@@ -961,6 +975,8 @@ class ChargePoint(cp):
         A charger need not repeat an unchanged status, but one that changed
         while disconnected may have been lost with the old connection.
         """
+        for conn in list(self._recovery_inoperative):
+            await self._end_recovery_outage(conn)
         if not self._attr_supported_features & prof.REM:
             return
         for conn in range(1, int(self.num_connectors or 1) + 1):
@@ -1425,6 +1441,13 @@ class ChargePoint(cp):
         except Exception:
             conn = 0
 
+        if not state:
+            # Taken out of service on purpose: a recovery must not undo that.
+            self._cancel_recovery(conn or None)
+            self._recovery_inoperative.difference_update(
+                [conn] if conn else list(self._recovery_inoperative)
+            )
+
         typ = AvailabilityType.operative if state else AvailabilityType.inoperative
         req = call.ChangeAvailability(connector_id=conn, type=typ)
 
@@ -1496,7 +1519,309 @@ class ChargePoint(cp):
         ):
             raise HomeAssistantError("The requested ID tag is not authorized")
 
+    def _connector_status(self, connector_id: int) -> str | None:
+        """Return the last status the connector reported."""
+        return self._metrics[(connector_id, cstat.status_connector)].value
+
+    async def _wait_for_state(self, reached: Callable[[], bool], timeout: float):
+        """Wait until the charger's reports satisfy a condition, or time out."""
+        try:
+            async with asyncio.timeout(timeout):
+                while not reached():
+                    self._state_reported.clear()
+                    await self._state_reported.wait()
+        except TimeoutError:
+            pass
+        return reached()
+
+    def _cancel_recovery(self, connector_id: int | None) -> None:
+        """Give up on starting from Finishing, on one connector or on all."""
+        if connector_id is None:
+            self._recoveries.clear()
+        else:
+            self._recoveries.pop(connector_id, None)
+        self._state_reported.set()
+
+    async def _recovery_request(self, step: str, request) -> str | None:
+        """Send a request of a recovery step and return the status it got."""
+        try:
+            resp = await self.call(request)
+        except (TimeoutError, OCPPError) as ex:
+            _LOGGER.warning("%s: %s failed: %s", self.id, step, ex)
+            return None
+        status = getattr(resp, "status", None)
+        _LOGGER.info("%s: %s answered: %s", self.id, step, status)
+        return status
+
+    async def _end_recovery_outage(self, connector_id: int) -> None:
+        """Make a connector Operative again after a recovery took it out."""
+        if connector_id not in self._recovery_inoperative:
+            return
+        try:
+            status = await self._recovery_request(
+                f"ChangeAvailability Operative on connector {connector_id}",
+                call.ChangeAvailability(
+                    connector_id=connector_id, type=AvailabilityType.operative
+                ),
+            )
+        except (HomeAssistantError, ConnectionClosed) as ex:
+            _LOGGER.warning(
+                "%s: connector %s could not be made Operative again: %s",
+                self.id,
+                connector_id,
+                ex,
+            )
+            status = None
+        if status in (AvailabilityStatus.accepted, AvailabilityStatus.scheduled):
+            self._recovery_inoperative.discard(connector_id)
+        else:
+            _LOGGER.warning(
+                "%s: connector %s may still be Inoperative; trying again after the "
+                "next reconnect",
+                self.id,
+                connector_id,
+            )
+
+    async def _refresh_status(self, connector_id: int) -> None:
+        """Recovery step: have the charger report the connector's status."""
+        reports = self._status_reports.get(connector_id, 0)
+        status = await self._recovery_request(
+            f"TriggerMessage StatusNotification for connector {connector_id}",
+            call.TriggerMessage(
+                requested_message=MessageTrigger.status_notification,
+                connector_id=connector_id,
+            ),
+        )
+        if status == TriggerMessageStatus.accepted:
+            await self._wait_for_state(
+                lambda: self._status_reports.get(connector_id, 0) > reports,
+                FINISHING_STEP_WAIT,
+            )
+
+    async def _cycle_availability(self, connector_id: int) -> None:
+        """Recovery step: make the connector Inoperative, then Operative."""
+        self._recovery_inoperative.add(connector_id)
+        try:
+            status = await self._recovery_request(
+                f"ChangeAvailability Inoperative on connector {connector_id}",
+                call.ChangeAvailability(
+                    connector_id=connector_id, type=AvailabilityType.inoperative
+                ),
+            )
+            if status == AvailabilityStatus.rejected:
+                self._recovery_inoperative.discard(connector_id)
+                return
+            await self._wait_for_state(
+                lambda: (
+                    self._connector_status(connector_id) != ChargePointStatus.finishing
+                    or connector_id not in self._recoveries
+                ),
+                FINISHING_STEP_WAIT,
+            )
+            await self._end_recovery_outage(connector_id)
+        finally:
+            if connector_id in self._recovery_inoperative:
+                # Cancelled or failed half way. This task may be ending, so the
+                # connector is brought back by one of its own.
+                self.hass.async_create_task(self._end_recovery_outage(connector_id))
+        await self._wait_for_state(
+            lambda: (
+                self._connector_status(connector_id)
+                not in (ChargePointStatus.finishing, ChargePointStatus.unavailable)
+                or connector_id not in self._recoveries
+            ),
+            FINISHING_STEP_WAIT,
+        )
+
+    async def _restart_charger(self, connector_id: int) -> None:
+        """Recovery step: soft Reset, and wait for the charger to come back."""
+        others = [c for c in self._live_connectors() if c != connector_id]
+        if others:
+            _LOGGER.warning(
+                "%s: not resetting the charger, connectors %s have a transaction",
+                self.id,
+                others,
+            )
+            return
+        connection = self._connection
+        generation = self.charger_generation
+        status = await self._recovery_request("soft Reset", call.Reset(ResetType.soft))
+        if status != ResetStatus.accepted:
+            return
+        reports = self._status_reports.get(connector_id, 0)
+        await self._wait_for_state(
+            lambda: (
+                (
+                    (
+                        self._connection is not connection
+                        or self.charger_generation != generation
+                    )
+                    and self.status != STATE_UNAVAILABLE
+                    and self._status_reports.get(connector_id, 0) > reports
+                    and self._connector_status(connector_id)
+                    != ChargePointStatus.unavailable
+                )
+                or connector_id not in self._recoveries
+            ),
+            FINISHING_RESET_WAIT,
+        )
+
     async def start_transaction(
+        self,
+        connector_id: int = 1,
+        *,
+        id_tag: str | None = None,
+        check_target: Callable[[], None] | None = None,
+        **limits,
+    ) -> bool:
+        """Request a start, working around a connector stuck in Finishing."""
+        settings = self.settings
+        if self._connector_status(connector_id) != ChargePointStatus.finishing or not (
+            settings.recover_finishing_status
+            or settings.recover_finishing_start
+            or settings.recover_finishing_availability
+            or settings.recover_finishing_reset
+        ):
+            return await self._request_start(
+                connector_id, id_tag=id_tag, check_target=check_target, **limits
+            )
+        self._check_start_tag(id_tag)
+        if check_target is not None:
+            check_target()
+        if connector_id in self._recoveries:
+            _LOGGER.warning(
+                "%s: already trying to start connector %s from Finishing",
+                self.id,
+                connector_id,
+            )
+            return False
+        recovery = self._recoveries[connector_id] = object()
+        try:
+            return await self._start_from_finishing(
+                connector_id,
+                recovery,
+                id_tag=id_tag,
+                check_target=check_target,
+                **limits,
+            )
+        finally:
+            if self._recoveries.get(connector_id) is recovery:
+                del self._recoveries[connector_id]
+
+    async def _start_from_finishing(
+        self,
+        connector_id: int,
+        recovery: object,
+        *,
+        check_target: Callable[[], None] | None,
+        **request,
+    ) -> bool:
+        """Try each enabled step in turn until the connector starts charging.
+
+        Finishing is normal until the cable is unplugged, so nothing is done
+        about it before a start is requested. Some chargers never leave it
+        after a RemoteStopTransaction, and refuse every start while in it.
+        """
+        settings = self.settings
+        # Not the session token: a late StopTransaction changes that one too.
+        starts = self._transaction_starts.get(connector_id, 0)
+        accepted = False
+
+        def wanted() -> bool:
+            return self._recoveries.get(connector_id) is recovery
+
+        def started() -> bool:
+            return (
+                self._transaction_starts.get(connector_id, 0) != starts
+                or self._connector_status(connector_id) in _TX_RUNNING_STATUSES
+            )
+
+        def stuck() -> bool:
+            return self._connector_status(connector_id) == ChargePointStatus.finishing
+
+        def check() -> None:
+            if check_target is not None:
+                check_target()
+            if not wanted():
+                raise HomeAssistantError("Remote start not sent: it was cancelled")
+
+        async def start() -> bool:
+            """Request the start; True once it shows an effect."""
+            nonlocal accepted
+            if not wanted() or started():
+                return started()
+            answered = True
+            try:
+                accepted = await self._request_start(
+                    connector_id, check_target=check, notify=False, **request
+                )
+            except (TimeoutError, OCPPError) as ex:
+                # The charger may have acted on it without a usable answer.
+                _LOGGER.warning("%s: RemoteStartTransaction failed: %s", self.id, ex)
+                accepted = answered = False
+            except HomeAssistantError:
+                if started():
+                    return True
+                if not wanted():
+                    return False
+                raise
+            if accepted or not answered:
+                await self._wait_for_state(
+                    lambda: started() or not stuck() or not wanted(),
+                    FINISHING_STEP_WAIT,
+                )
+            return started() or (accepted and not stuck())
+
+        async def attempt() -> bool:
+            if settings.recover_finishing_status:
+                await self._refresh_status(connector_id)
+                if not stuck():
+                    # It was only the status that was out of date.
+                    return await start()
+            if settings.recover_finishing_start and await start():
+                return True
+            if settings.recover_finishing_availability and wanted():
+                await self._cycle_availability(connector_id)
+                if await start():
+                    return True
+            if settings.recover_finishing_reset and wanted():
+                await self._restart_charger(connector_id)
+                return await start()
+            return False
+
+        _LOGGER.info(
+            "%s: start requested on connector %s in Finishing", self.id, connector_id
+        )
+        done = await attempt()
+        if not wanted():
+            _LOGGER.info(
+                "%s: start of connector %s from Finishing cancelled",
+                self.id,
+                connector_id,
+            )
+            return started()
+        if done:
+            _LOGGER.info(
+                "%s: connector %s started from Finishing", self.id, connector_id
+            )
+            return True
+        _LOGGER.warning(
+            "%s: connector %s did not start from Finishing; its status is %s and the "
+            "last start request was %s",
+            self.id,
+            connector_id,
+            self._connector_status(connector_id),
+            "accepted" if accepted else "not accepted",
+        )
+        if not accepted:
+            await self.notify_ha(
+                f"Warning: Start transaction failed, connector {connector_id} is "
+                f"{self._connector_status(connector_id)}. Unplugging and plugging in "
+                "the cable may help"
+            )
+        return accepted
+
+    async def _request_start(
         self,
         connector_id: int = 1,
         *,
@@ -1505,6 +1830,7 @@ class ChargePoint(cp):
         duration: int | None = None,
         id_tag: str | None = None,
         check_target: Callable[[], None] | None = None,
+        notify: bool = True,
     ) -> bool:
         """Apply an optional ID tag and TxProfile to this request only."""
 
@@ -1585,9 +1911,10 @@ class ChargePoint(cp):
             return True
         else:
             _LOGGER.warning("Failed with response: %s", resp.status)
-            await self.notify_ha(
-                f"Warning: Start transaction failed with response {resp.status}"
-            )
+            if notify:
+                await self.notify_ha(
+                    f"Warning: Start transaction failed with response {resp.status}"
+                )
             return False
 
     def _stop_owner(self, tx_id: int, *, allow_legacy: bool) -> int | None:
@@ -1656,6 +1983,9 @@ class ChargePoint(cp):
 
         If connector_id is provided, only stop the transaction running on that connector.
         """
+        # A start that is still working on a stuck Finishing state would
+        # otherwise begin charging after this stop.
+        self._cancel_recovery(int(connector_id) if connector_id else None)
         # Resolve which transaction to stop. An id a held connector may still
         # own is never sent: with duplicate charger-supplied ids the stop could
         # end another connector's running session, and this is the path the
@@ -2223,6 +2553,10 @@ class ChargePoint(cp):
             self._metrics[(connector_id, cstat.status_connector)].value = status
             self._metrics[(connector_id, cstat.error_code_connector)].value = error_code
             self._reported_connectors.add(connector_id)
+            self._status_reports[connector_id] = (
+                self._status_reports.get(connector_id, 0) + 1
+            )
+            self._state_reported.set()
 
             if status in (
                 ChargePointStatus.suspended_ev.value,
@@ -2290,6 +2624,10 @@ class ChargePoint(cp):
         if auth_status == AuthorizationStatus.accepted.value:
             tx_id = self._allocate_transaction_id()
             self._session_tokens[connector_id] = object()
+            self._transaction_starts[connector_id] = (
+                self._transaction_starts.get(connector_id, 0) + 1
+            )
+            self._state_reported.set()
             self._ended_tx.pop(connector_id, None)
             self._persisted_meter_start.pop(connector_id, None)
             if connector_id in self._tx_indeterminate:
