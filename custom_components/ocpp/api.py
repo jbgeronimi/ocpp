@@ -44,6 +44,7 @@ from .const import (
     ChargerSystemSettings,
     settings_from_config,
 )
+from .exception import ChargerDisconnectedError
 from .enums import (
     HAChargerServices as csvcs,
     HAChargerSession as csess,
@@ -51,6 +52,7 @@ from .enums import (
     Profiles as prof,
 )
 from .chargepoint import SetVariableResult
+from .connection import TolerantServerConnection
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -395,6 +397,7 @@ class CentralSystem:
             ssl=self.ssl_context,
             process_request=self.process_request,
             logger=_WS_LOGGER,
+            create_connection=TolerantServerConnection,
         )
         self._server = server
         return self
@@ -1095,6 +1098,11 @@ class CentralSystem:
                     resp = await self.charge_points[cp_id].unlock(
                         connector_id=connector_id
                     )
+            except (ChargerDisconnectedError, ConnectionClosed) as ex:
+                raise HomeAssistantError(
+                    f"the connection to the charger was lost during the "
+                    f"{service_name} request"
+                ) from ex
             except TimeoutError as ex:
                 # A charger that doesn't answer is reported to the caller instead
                 # of surfacing as an unexpected exception in Home Assistant.

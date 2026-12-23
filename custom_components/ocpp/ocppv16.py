@@ -225,6 +225,8 @@ class ChargePoint(cp):
         # The library sends one request at a time, but two first limits would
         # both read; the second waits for the first one's answer instead.
         self._smart_charging_lock = asyncio.Lock()
+        # Connectors that have reported a status on the current connection.
+        self._reported_connectors: set[int] = set()
 
     # ------------------------------------------------------------------
     # Transaction identity, timing and containment (#2123)
@@ -947,6 +949,41 @@ class ChargePoint(cp):
                 # If connector 0 is rejected, continue probing numbered connectors.
 
         return True
+
+    def _reset_protocol_generation_state(self) -> None:
+        """Expect a new status from every connector on a new connection."""
+        super()._reset_protocol_generation_state()
+        self._reported_connectors.clear()
+
+    async def resync_after_reconnect(self):
+        """Ask for the status of connectors that did not report it themselves.
+
+        A charger need not repeat an unchanged status, but one that changed
+        while disconnected may have been lost with the old connection.
+        """
+        if not self._attr_supported_features & prof.REM:
+            return
+        for conn in range(1, int(self.num_connectors or 1) + 1):
+            if conn in self._reported_connectors:
+                continue
+            try:
+                resp = await self.call(
+                    call.TriggerMessage(
+                        requested_message=MessageTrigger.status_notification,
+                        connector_id=conn,
+                    )
+                )
+            except Exception as ex:
+                _LOGGER.debug(
+                    "%s: status request after reconnect failed: %s", self.id, ex
+                )
+                return
+            _LOGGER.debug(
+                "%s: status request after reconnect for connector %s answered: %s",
+                self.id,
+                conn,
+                resp,
+            )
 
     async def trigger_custom_message(
         self,
@@ -2185,6 +2222,7 @@ class ChargePoint(cp):
         else:
             self._metrics[(connector_id, cstat.status_connector)].value = status
             self._metrics[(connector_id, cstat.error_code_connector)].value = error_code
+            self._reported_connectors.add(connector_id)
 
             if status in (
                 ChargePointStatus.suspended_ev.value,
