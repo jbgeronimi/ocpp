@@ -38,6 +38,7 @@ CONF_RECOVER_FINISHING_STATUS = "recover_finishing_status"
 CONF_RECOVER_FINISHING_START = "recover_finishing_start"
 CONF_RECOVER_FINISHING_AVAILABILITY = "recover_finishing_availability"
 CONF_RECOVER_FINISHING_RESET = "recover_finishing_reset"
+CONF_RECOVER_FINISHING_RESET_DELAY = "recover_finishing_reset_delay"
 CONF_RESPONSE_TIMEOUT = "response_timeout"
 CONF_AUTHORIZATION_KEY = "authorization_key"
 CONF_SSL = "ssl"
@@ -66,6 +67,7 @@ DEFAULT_RECOVER_FINISHING_STATUS = True
 DEFAULT_RECOVER_FINISHING_START = True
 DEFAULT_RECOVER_FINISHING_AVAILABILITY = True
 DEFAULT_RECOVER_FINISHING_RESET = False
+DEFAULT_RECOVER_FINISHING_RESET_DELAY = 5
 DEFAULT_RESPONSE_TIMEOUT = 10
 DEFAULT_AUTHORIZATION_KEY = ""
 DEFAULT_SKIP_SCHEMA_VALIDATION = False
@@ -233,6 +235,8 @@ class ChargerSystemSettings:
     recover_finishing_start: bool = DEFAULT_RECOVER_FINISHING_START
     recover_finishing_availability: bool = DEFAULT_RECOVER_FINISHING_AVAILABILITY
     recover_finishing_reset: bool = DEFAULT_RECOVER_FINISHING_RESET
+    # Seconds between the charger coming back from that reset and the start.
+    recover_finishing_reset_delay: int = DEFAULT_RECOVER_FINISHING_RESET_DELAY
     # Password the charger must send with HTTP Basic authentication (OCPP
     # Security Profile 1 and 2); empty means the charger is not authenticated.
     authorization_key: str = field(default=DEFAULT_AUTHORIZATION_KEY, repr=False)

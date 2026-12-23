@@ -10,6 +10,7 @@ from custom_components.ocpp import chargepoint, ocppv16
 from custom_components.ocpp.const import (
     CONF_RECOVER_FINISHING_AVAILABILITY,
     CONF_RECOVER_FINISHING_RESET,
+    CONF_RECOVER_FINISHING_RESET_DELAY,
     CONF_RECOVER_FINISHING_START,
     CONF_RECOVER_FINISHING_STATUS,
 )
@@ -24,7 +25,10 @@ STATUS = (1, cstat.status_connector)
 TRIGGER = "TriggerMessage"
 START = "RemoteStartTransaction"
 CYCLE = ["Inoperative", "Operative"]
-RESET_ON = {CONF_RECOVER_FINISHING_RESET: True}
+RESET_ON = {
+    CONF_RECOVER_FINISHING_RESET: True,
+    CONF_RECOVER_FINISHING_RESET_DELAY: 0.1,
+}
 ALL_OFF = {
     CONF_RECOVER_FINISHING_STATUS: False,
     CONF_RECOVER_FINISHING_START: False,
@@ -122,6 +126,7 @@ async def test_soft_reset_when_enabled(
         else:
             with pytest.raises(HomeAssistantError, match="unavailable"):
                 await turn_on
+            assert cp._metrics[STATUS].value == "Finishing"
         expected = [TRIGGER, START, *CYCLE, START, "Reset"]
         assert charger.names() == expected + [START] * boots
         assert dict(charger.requests)["Reset"] == {"type": "Soft"}
@@ -150,8 +155,73 @@ async def test_accepted_start_without_effect_goes_on(
     async with stuck_charger(setup_config_entry, port) as (charger, cp):
         await charge_and_stop(hass, charger, cp)
         charger.accepts_without_starting = True
-        assert await cp.start_transaction(1) is True
+        with pytest.raises(HomeAssistantError, match="did not begin a session"):
+            await cp.start_transaction(1)
         assert charger.names() == [TRIGGER, START, *CYCLE, START]
+
+
+@pytest.mark.parametrize(
+    "setup_config_entry", [config("cms_direct", **ALL_OFF, **RESET_ON)], indirect=True
+)
+@pytest.mark.parametrize(("ignored", "starts"), [(0, 1), (2, 3), (9, 3)])
+async def test_start_is_repeated_until_a_session_begins_after_a_reset(
+    hass, socket_enabled, port, setup_config_entry, caplog, ignored, starts
+):
+    """The AC307K3 accepts a start right after its reset without acting on it.
+
+    With steps 1 to 3 off, the reset is the first thing sent.
+    """
+    async with stuck_charger(setup_config_entry, port, "reset") as (charger, cp):
+        await charge_and_stop(hass, charger, cp)
+        charger.ignored_starts_after_boot = ignored
+        if starts > ignored:
+            assert await cp.start_transaction(1) is True
+            assert cp._active_tx.get(1)
+        else:
+            with pytest.raises(HomeAssistantError, match="did not begin a session"):
+                await cp.start_transaction(1)
+        assert charger.names() == ["Reset"] + [START] * starts
+        assert ("connector 1 started from Finishing" in caplog.text) is (
+            starts > ignored
+        )
+
+
+@pytest.mark.parametrize(
+    "setup_config_entry",
+    [
+        config(
+            "cms_delay",
+            **ALL_OFF,
+            **{**RESET_ON, CONF_RECOVER_FINISHING_RESET_DELAY: 1},
+        )
+    ],
+    indirect=True,
+)
+async def test_start_waits_after_a_reset(
+    hass, socket_enabled, port, setup_config_entry
+):
+    """The charger gets the configured time between its status and the start."""
+    async with stuck_charger(setup_config_entry, port, "reset") as (charger, cp):
+        await charge_and_stop(hass, charger, cp)
+        request = asyncio.create_task(cp.start_transaction(1))
+        await wait_until(lambda: cp._metrics[STATUS].value == "Preparing")
+        reported = asyncio.get_running_loop().time()
+        await wait_until(lambda: START in charger.names())
+        assert asyncio.get_running_loop().time() - reported > 0.8
+        assert await request is True
+
+
+@pytest.mark.parametrize("setup_config_entry", [config("cms_unplug")], indirect=True)
+async def test_unplugged_connector_gets_one_plain_start(
+    hass, socket_enabled, port, setup_config_entry
+):
+    """Available after the status request: the start may wait for a car."""
+    async with stuck_charger(setup_config_entry, port) as (charger, cp):
+        await charge_and_stop(hass, charger, cp)
+        charger.status = "Available"
+        charger.accepts_without_starting = True
+        assert await cp.start_transaction(1) is True
+        assert charger.names() == [TRIGGER, START]
 
 
 @pytest.mark.parametrize("setup_config_entry", [config("cms_silent")], indirect=True)

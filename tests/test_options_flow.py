@@ -29,6 +29,7 @@ from custom_components.ocpp.const import (
     CONF_RECOVER_FINISHING_START,
     CONF_RECOVER_FINISHING_AVAILABILITY,
     CONF_RECOVER_FINISHING_RESET,
+    CONF_RECOVER_FINISHING_RESET_DELAY,
     CONF_RESPONSE_TIMEOUT,
     CONF_THREE_PHASE_SUPPLY,
     CONF_FORCE_SMART_CHARGING,
@@ -189,6 +190,7 @@ async def test_editing_absolute_charge_point_max_profile(hass):
         (CONF_RECOVER_FINISHING_START, False, True),
         (CONF_RECOVER_FINISHING_AVAILABILITY, False, True),
         (CONF_RECOVER_FINISHING_RESET, True, False),
+        (CONF_RECOVER_FINISHING_RESET_DELAY, 20, 5),
         (CONF_RESPONSE_TIMEOUT, 60, 10),
     ],
 )

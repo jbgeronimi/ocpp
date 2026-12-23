@@ -33,6 +33,8 @@ class StuckCharger:
         self.accepts_without_starting = False
         self.boots_after_reset = True
         self.available_after_boot = True
+        # Starts accepted without effect after a reset, as the AC307K3 does.
+        self.ignored_starts_after_boot = 0
         self.transaction_id = 0
         self.message_id = 0
         self.ws = None
@@ -128,6 +130,9 @@ class StuckCharger:
         return {"status": "Accepted"}, self.report
 
     def _on_RemoteStartTransaction(self, payload):
+        if self.ignored_starts_after_boot and "Reset" in self.names():
+            self.ignored_starts_after_boot -= 1
+            return {"status": "Accepted"}, None
         if self.accepts_without_starting:
             return {"status": "Accepted"}, None
         if self.status == "Finishing" and self.cured_by != "start":

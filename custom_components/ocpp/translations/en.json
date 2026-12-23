@@ -60,6 +60,7 @@
                     "recover_finishing_start": "Start from Finishing, step 2: request the start anyway (OCPP 1.6)",
                     "recover_finishing_availability": "Start from Finishing, step 3: switch the connector off and on again (OCPP 1.6)",
                     "recover_finishing_reset": "Start from Finishing, step 4: restart the charger (OCPP 1.6)",
+                    "recover_finishing_reset_delay": "Start from Finishing, step 4: wait after the restart (seconds)",
                     "response_timeout": "Charger response timeout (seconds)",
                     "authorization_key": "Authorization key (HTTP Basic authentication password)",
                     "enable_ha_notifications": "Enable Home Assistant notifications"
@@ -69,7 +70,8 @@
                     "three_phase_supply": "Always convert limits between amps and watts for three phases, including after a restart before any meter values arrive. Enable it for a three-phase charger such as the Huawei SCharger-22KT, and leave it off on a single-phase supply. With it on, a single-phase car on a power-only charger could draw up to three times the current set. After changing it, set the current limits again.",
                     "recover_finishing_status": "For chargers that stay in Finishing after a stop and then refuse to start. The steps run in order when a start is requested in Finishing, until charging starts. With all four off, the start is requested once.",
                     "recover_finishing_availability": "Sets the connector Inoperative and then Operative, and requests the start again.",
-                    "recover_finishing_reset": "Sends a soft Reset, waits for the charger to come back, and requests the start again. Skipped while another connector is charging.",
+                    "recover_finishing_reset": "Sends a soft Reset, waits for the charger to come back, and requests the start again. Skipped while another connector is charging. To restart the charger right away, turn this on and turn steps 1 to 3 off.",
+                    "recover_finishing_reset_delay": "How long to wait after the charger is back before requesting the start. Raise it if the charger accepts the start but does not begin charging.",
                     "response_timeout": "How long to wait for the charger to answer a request before reporting it as failed. Raise it for a charger that answers slowly, for example one that goes through a cloud relay, such as the myenergi Zappi.",
                     "authorization_key": "If set, the charger must connect with HTTP Basic authentication, with its charge point id as the username and this key as the password (OCPP Security Profile 1, or 2 with TLS). Set the same password on the charger. Connections without it are refused, so no other device can take over this charger's session. Leave it empty to accept the charger without authentication."
                 }
@@ -171,6 +173,7 @@
                     "recover_finishing_start": "Start from Finishing, step 2: request the start anyway (OCPP 1.6)",
                     "recover_finishing_availability": "Start from Finishing, step 3: switch the connector off and on again (OCPP 1.6)",
                     "recover_finishing_reset": "Start from Finishing, step 4: restart the charger (OCPP 1.6)",
+                    "recover_finishing_reset_delay": "Start from Finishing, step 4: wait after the restart (seconds)",
                     "response_timeout": "Charger response timeout (seconds)",
                     "authorization_key": "Authorization key (HTTP Basic authentication password)",
                     "enable_ha_notifications": "Enable Home Assistant notifications"
@@ -180,7 +183,8 @@
                     "three_phase_supply": "Always convert limits between amps and watts for three phases, including after a restart before any meter values arrive. Enable it for a three-phase charger such as the Huawei SCharger-22KT, and leave it off on a single-phase supply. With it on, a single-phase car on a power-only charger could draw up to three times the current set. After changing it, set the current limits again.",
                     "recover_finishing_status": "For chargers that stay in Finishing after a stop and then refuse to start. The steps run in order when a start is requested in Finishing, until charging starts. With all four off, the start is requested once.",
                     "recover_finishing_availability": "Sets the connector Inoperative and then Operative, and requests the start again.",
-                    "recover_finishing_reset": "Sends a soft Reset, waits for the charger to come back, and requests the start again. Skipped while another connector is charging.",
+                    "recover_finishing_reset": "Sends a soft Reset, waits for the charger to come back, and requests the start again. Skipped while another connector is charging. To restart the charger right away, turn this on and turn steps 1 to 3 off.",
+                    "recover_finishing_reset_delay": "How long to wait after the charger is back before requesting the start. Raise it if the charger accepts the start but does not begin charging.",
                     "response_timeout": "How long to wait for the charger to answer a request before reporting it as failed. Raise it for a charger that answers slowly, for example one that goes through a cloud relay, such as the myenergi Zappi.",
                     "authorization_key": "If set, the charger must connect with HTTP Basic authentication, with its charge point id as the username and this key as the password (OCPP Security Profile 1, or 2 with TLS). Set the same password on the charger. Connections without it are refused, so no other device can take over this charger's session. Leave it empty to accept the charger without authentication."
                 }

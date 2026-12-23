@@ -102,6 +102,8 @@ _REMOTE_START_PROFILE_BASE_ID = 4000
 # and how long the charger may take to come back after a reset, in seconds.
 FINISHING_STEP_WAIT = 15
 FINISHING_RESET_WAIT = 120
+# Start requests after a reset: a charger can accept one and not act on it.
+FINISHING_RESET_STARTS = 3
 
 # Limit connectors to prevent OOM in case a corrupted charger reports an invalid number.
 _MAX_CONNECTORS = 10
@@ -1766,15 +1768,50 @@ class ChargePoint(cp):
                     return False
                 raise
             if accepted or not answered:
+                # Accepted is only a promise: a session proves the start.
                 await self._wait_for_state(
-                    lambda: started() or not stuck() or not wanted(),
-                    FINISHING_STEP_WAIT,
+                    lambda: started() or not wanted(), FINISHING_STEP_WAIT
                 )
-            return started() or (accepted and not stuck())
+            return started()
+
+        async def settle() -> None:
+            """Give a restarted charger time before it is asked to start."""
+            await self._wait_for_state(
+                lambda: started() or not wanted(),
+                settings.recover_finishing_reset_delay,
+            )
+
+        async def start_after_reset() -> bool:
+            """Request the start until a session begins, a few times at most."""
+            for attempts_left in reversed(range(FINISHING_RESET_STARTS)):
+                await settle()
+                try:
+                    if await start():
+                        return True
+                except (HomeAssistantError, ConnectionClosed) as ex:
+                    # The charger may drop its connection again as it boots.
+                    if not attempts_left:
+                        raise
+                    _LOGGER.warning("%s: start after reset failed: %s", self.id, ex)
+                if not wanted():
+                    break
+                if attempts_left:
+                    _LOGGER.warning(
+                        "%s: no session on connector %s after the reset; requesting "
+                        "the start again",
+                        self.id,
+                        connector_id,
+                    )
+            return False
 
         async def attempt() -> bool:
             if settings.recover_finishing_status:
                 await self._refresh_status(connector_id)
+                if self._connector_status(connector_id) == ChargePointStatus.available:
+                    # Unplugged since: the session begins once a car is plugged in.
+                    return await self._request_start(
+                        connector_id, check_target=check, **request
+                    )
                 if not stuck():
                     # It was only the status that was out of date.
                     return await start()
@@ -1786,7 +1823,7 @@ class ChargePoint(cp):
                     return True
             if settings.recover_finishing_reset and wanted():
                 await self._restart_charger(connector_id)
-                return await start()
+                return await start_after_reset()
             return False
 
         _LOGGER.info(
@@ -1802,7 +1839,12 @@ class ChargePoint(cp):
             return started()
         if done:
             _LOGGER.info(
-                "%s: connector %s started from Finishing", self.id, connector_id
+                "%s: connector %s %s",
+                self.id,
+                connector_id,
+                "started from Finishing"
+                if started()
+                else "is Available; the charger accepted the start",
             )
             return True
         _LOGGER.warning(
@@ -1813,13 +1855,16 @@ class ChargePoint(cp):
             self._connector_status(connector_id),
             "accepted" if accepted else "not accepted",
         )
-        if not accepted:
-            await self.notify_ha(
-                f"Warning: Start transaction failed, connector {connector_id} is "
-                f"{self._connector_status(connector_id)}. Unplugging and plugging in "
-                "the cable may help"
+        await self.notify_ha(
+            f"Warning: Start transaction failed, connector {connector_id} is "
+            f"{self._connector_status(connector_id)}. Unplugging and plugging in "
+            "the cable may help"
+        )
+        if accepted:
+            raise HomeAssistantError(
+                "The charger accepted the start but did not begin a session"
             )
-        return accepted
+        return False
 
     async def _request_start(
         self,
