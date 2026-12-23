@@ -65,7 +65,7 @@ If your integration shows extra attributes on the connector status sensor like a
   Set a specific connector to `Unavailable`. If that connector currently has an ongoing session, the change is scheduled and will take effect once the session ends.
 
 * **Charge Control switch**<br>
-  Turning off ends the ongoing charging session (remote stop). The connector typically transitions to `Finishing` and then back to its normal idle state once the cable is unplugged. Turning the switch on again resets the session metrics; the charger returns to its previous state (this does not force a new session to start).
+  On while a session is open, also before the car draws power (`Preparing`). Turning off ends the ongoing charging session (remote stop). The connector typically transitions to `Finishing` and then back to its normal idle state once the cable is unplugged. Turning the switch on again resets the session metrics; the charger returns to its previous state (this does not force a new session to start).
 
 ### Chargers that stay in `Finishing` (OCPP 1.6)
 

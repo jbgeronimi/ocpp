@@ -322,3 +322,44 @@ async def test_other_states_start_as_before(
         charger.answers = {START: "Rejected"}
         assert await cp.start_transaction(1) is False
         assert charger.names() == [START]
+
+
+@pytest.mark.parametrize("setup_config_entry", [config("cms_open")], indirect=True)
+async def test_switch_is_on_while_a_session_is_open(
+    hass, socket_enabled, port, setup_config_entry
+):
+    """A second press before the car draws power stops, instead of starting again."""
+    entity_id = f"switch.{CPID}_charge_control"
+
+    def shows(state):
+        return lambda: hass.states.get(entity_id).state == state
+
+    async with stuck_charger(setup_config_entry, port) as (charger, cp):
+        charger.status_on_start = "Preparing"
+        await charger.report("Preparing")
+        await wait_until(lambda: cp._metrics[STATUS].value == "Preparing")
+        await wait_until(shows("off"))
+        for _ in range(2):
+            await hass.services.async_call(
+                "switch", "toggle", {"entity_id": entity_id}, blocking=True
+            )
+            if charger.names()[-1] == START:
+                await wait_until(lambda: cp._active_tx.get(1))
+                await wait_until(shows("on"))
+        assert charger.names() == [START, "RemoteStopTransaction"]
+        await wait_until(shows("off"))
+
+
+@pytest.mark.parametrize("setup_config_entry", [config("cms_lost_stop")], indirect=True)
+async def test_switch_is_off_in_finishing_without_a_stop_transaction(
+    hass, socket_enabled, port, setup_config_entry
+):
+    """A lost StopTransaction doesn't leave the switch on, blocking a new start."""
+    async with stuck_charger(setup_config_entry, port) as (charger, cp):
+        await charger.report("Preparing")
+        await set_switch(hass, CPID, "charge_control", True)
+        state = f"switch.{CPID}_charge_control"
+        await wait_until(lambda: hass.states.get(state).state == "on")
+        await charger.report("Finishing")
+        await wait_until(lambda: hass.states.get(state).state == "off")
+        assert cp._active_tx.get(1)

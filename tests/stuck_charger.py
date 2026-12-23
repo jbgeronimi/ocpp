@@ -35,6 +35,8 @@ class StuckCharger:
         self.available_after_boot = True
         # Starts accepted without effect after a reset, as the AC307K3 does.
         self.ignored_starts_after_boot = 0
+        # The status when a session begins: Preparing until the car draws power.
+        self.status_on_start = "Charging"
         self.transaction_id = 0
         self.message_id = 0
         self.ws = None
@@ -89,7 +91,7 @@ class StuckCharger:
                 kind, key, *rest = json.loads(raw)
                 if kind == 3 and "transactionId" in rest[0]:
                     self.transaction_id = rest[0]["transactionId"]
-                    await self.report("Charging")
+                    await self.report(self.status_on_start)
                 if kind != 2:
                     continue
                 action, payload = rest
