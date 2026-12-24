@@ -83,9 +83,9 @@ class ChargePointSamplingVoltage(ChargePoint):
     sampled = ENERGY_AND_VOLTAGE
 
     @on(Action.get_configuration)
-    def on_get_configuration(self, key, **kwargs):
+    def on_get_configuration(self, key=None, **kwargs):
         """Report the sampled list, and the rest as usual."""
-        if key[0] == ckey.meter_values_sampled_data:
+        if key and key[0] == ckey.meter_values_sampled_data:
             return call_result.GetConfiguration(
                 configuration_key=[
                     {"key": key[0], "readonly": False, "value": self.sampled}

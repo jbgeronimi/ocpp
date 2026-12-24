@@ -26,6 +26,7 @@ class StuckCharger:
         self.cured_by = cured_by
         self.status = "Available"
         self.requests: list[tuple[str, dict]] = []
+        self.setup_requests: list[tuple[str, dict]] = []
         # Requests that get no answer, or this answer instead of the usual one.
         self.silent: set[str] = set()
         self.answers: dict[str, str] = {}
@@ -39,6 +40,14 @@ class StuckCharger:
         self.status_on_start = "Charging"
         self.transaction_id = 0
         self.message_id = 0
+        # Every key as (value, read-only), and what a request for one key alone
+        # gets instead of its row, where that differs: None is an empty answer.
+        self.configuration: dict[str, tuple[str, bool]] = {
+            "SupportedFeatureProfiles": ("Core,RemoteTrigger", True),
+            "NumberOfConnectors": ("1", True),
+            "HeartbeatInterval": ("300", False),
+        }
+        self.alone: dict[str, str | None] = {}
         self.ws = None
         self.receiver: asyncio.Task | None = None
         self.background: set[asyncio.Task] = set()
@@ -97,6 +106,11 @@ class StuckCharger:
                 action, payload = rest
                 self.requests.append((action, payload))
                 if action in self.silent:
+                    if action == "Reset":
+                        # Gone before its answer
+                        task = asyncio.create_task(self._on_Reset(payload)[1]())
+                        self.background.add(task)
+                        task.add_done_callback(self.background.discard)
                     continue
                 handler = getattr(self, f"_on_{action}", None)
                 answer, follow_up = (
@@ -111,18 +125,27 @@ class StuckCharger:
                     task.add_done_callback(self.background.discard)
 
     def _on_GetConfiguration(self, payload):
-        values = {
-            "SupportedFeatureProfiles": "Core,RemoteTrigger",
-            "NumberOfConnectors": "1",
-            "HeartbeatInterval": "300",
+        rows = {
+            key: {"key": key, "readonly": read_only, "value": value}
+            for key, (value, read_only) in self.configuration.items()
         }
-        known = [
-            {"key": key, "readonly": False, "value": values[key]}
-            for key in payload.get("key", [])
-            if key in values
-        ]
-        unknown = [key for key in payload.get("key", []) if key not in values]
-        return {"configurationKey": known, "unknownKey": unknown}, None
+        if "key" not in payload:
+            return {"configurationKey": list(rows.values())}, None
+        (key,) = payload["key"]
+        if key in self.alone:
+            if self.alone[key] is None:
+                return {"configurationKey": []}, None
+            return {"configurationKey": [{**rows[key], "value": self.alone[key]}]}, None
+        if key not in rows:
+            return {"configurationKey": [], "unknownKey": [key]}, None
+        return {"configurationKey": [rows[key]]}, None
+
+    def _on_ChangeConfiguration(self, payload):
+        value, read_only = self.configuration.get(payload["key"], ("", True))
+        if read_only:
+            return {"status": "Rejected"}, None
+        self.configuration[payload["key"]] = (payload["value"], False)
+        return {"status": "Accepted"}, None
 
     def _on_TriggerMessage(self, payload):
         if payload["requestedMessage"] != "StatusNotification":
@@ -180,6 +203,7 @@ class StuckCharger:
 
     def _on_Reset(self, payload):
         async def restart():
+            self.silent.discard("Reset")
             await self.disconnect()
             if not self.boots_after_reset:
                 return
@@ -192,10 +216,15 @@ class StuckCharger:
 
 @asynccontextmanager
 async def stuck_charger(
-    central, port: int, cured_by: str | None = None
+    central, port: int, cured_by: str | None = None, prepare=None
 ) -> AsyncGenerator[tuple[StuckCharger, object]]:
-    """Connect a simulated charger and wait until the integration set it up."""
+    """Connect a simulated charger and wait until the integration set it up.
+
+    `prepare` can change the charger before it connects.
+    """
     charger = StuckCharger(port, cured_by)
+    if prepare is not None:
+        prepare(charger)
     await charger.connect()
     try:
         async with asyncio.timeout(10):
@@ -206,6 +235,7 @@ async def stuck_charger(
             # The last requests of the setup
             while charger.names()[-1] != "TriggerMessage" or cp._call_lock.locked():
                 await asyncio.sleep(0.01)
+        charger.setup_requests = list(charger.requests)
         charger.requests.clear()
         yield charger, cp
     finally:

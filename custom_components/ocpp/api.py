@@ -1231,7 +1231,17 @@ class CentralSystem:
         """Handle the configure service call."""
         key = call.data.get("ocpp_key")
         value = call.data.get("value")
-        result: SetVariableResult = await cp.configure(key, value)
+        result: SetVariableResult | str | None = await cp.configure(key, value)
+        # OCPP 2.x raises this itself. A 1.6 charger's refusal comes back as its
+        # status, or as "Unknown"; None means the key already had the value.
+        if isinstance(result, str):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_variables_error",
+                translation_placeholders={
+                    "message": f"the charger answered {result} to the change of {key}"
+                },
+            )
         return {"reboot_required": result == SetVariableResult.reboot_required}
 
     @check_charger_available

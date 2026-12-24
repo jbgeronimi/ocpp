@@ -35,9 +35,9 @@ class PowerOnlyChargePoint(ChargePoint):
         self.profiles = []
 
     @on(Action.get_configuration)
-    def on_get_configuration(self, key, **kwargs):
+    def on_get_configuration(self, key=None, **kwargs):
         """Report Power as the only rate unit."""
-        if key[0] == "ChargingScheduleAllowedChargingRateUnit":
+        if key and key[0] == "ChargingScheduleAllowedChargingRateUnit":
             return call_result.GetConfiguration(
                 configuration_key=[{"key": key[0], "readonly": True, "value": "Power"}]
             )

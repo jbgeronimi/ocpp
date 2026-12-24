@@ -392,6 +392,7 @@ async def test_autodetect_measurands_unreadable_keeps_stored_list(
                 NotSupportedError(),
             ):
                 sent = []
+                srv._full_configuration = None
 
                 async def fake_call(req, resp=resp, sent=sent):
                     sent.append(req)
@@ -408,8 +409,9 @@ async def test_autodetect_measurands_unreadable_keeps_stored_list(
                     result = await srv.get_supported_measurands()
 
                 assert result == stored, resp
-                assert [type(req) for req in sent] == [call.GetConfiguration], resp
-                assert sent[0].key == [sampled], resp
+                # Only read, never written; the full list may be read as well
+                assert {type(req) for req in sent} == {call.GetConfiguration}, resp
+                assert [req.key for req in sent] in ([[sampled]], [[sampled], None])
                 assert [
                     r
                     for r in caplog.records[start:]

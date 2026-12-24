@@ -53,6 +53,7 @@ from .chargepoint import (
 )
 from .chargepoint import ChargePoint as cp
 
+from .exception import ChargerDisconnectedError
 from .enums import (
     ConfigurationKey as ckey,
     HAChargerDetails as cdet,
@@ -104,6 +105,10 @@ FINISHING_STEP_WAIT = 15
 FINISHING_RESET_WAIT = 120
 # Start requests after a reset: a charger can accept one and not act on it.
 FINISHING_RESET_STARTS = 3
+
+# How long the full configuration list is reused, in seconds. Long enough for one
+# setup, which can need it for several keys, and short enough to stay current.
+_FULL_CONFIGURATION_AGE = 30
 
 # Limit connectors to prevent OOM in case a corrupted charger reports an invalid number.
 _MAX_CONNECTORS = 10
@@ -235,6 +240,8 @@ class ChargePoint(cp):
         self._smart_charging_lock = asyncio.Lock()
         # Connectors that have reported a status on the current connection.
         self._reported_connectors: set[int] = set()
+        # The full configuration list and when it was read: lower-case key -> row
+        self._full_configuration: tuple[float, dict[str, dict]] | None = None
         # Set by every status report and transaction start, for the waits below.
         self._state_reported = asyncio.Event()
         self._status_reports: dict[int, int] = {}  # connector_id -> count
@@ -796,7 +803,7 @@ class ChargePoint(cp):
                 return all_measurands
             chgr_csv = ",".join(matched)
             _LOGGER.debug("'%s' charger samples measurands: '%s'", self.id, chgr_csv)
-            if chgr_csv == DEFAULT_MEASURAND:
+            if chgr_csv == DEFAULT_MEASURAND and not self._known_read_only(key):
                 # Many chargers sample only the energy register out of the
                 # box, even when they support more, and nothing else would
                 # show that the other measurands are there to be chosen.
@@ -864,6 +871,7 @@ class ChargePoint(cp):
         await self.configure(
             ckey.meter_value_sample_interval,
             str(self.settings.meter_interval),
+            other_name=ckey.meter_value_interval,
         )
         await self.configure(
             ckey.clock_aligned_data_interval,
@@ -891,6 +899,28 @@ class ChargePoint(cp):
                 feature_list = (resp.configuration_key[0][om.value]).split(",")
             except (IndexError, KeyError, TypeError):
                 feature_list = [""]
+            if om.feature_profile_smart not in (
+                item.strip().replace(" ", "") for item in feature_list
+            ):
+                # Some chargers leave profiles out when asked for this key
+                # alone, and list them all in the full configuration.
+                row = await self._full_configuration_row(
+                    ckey.supported_feature_profiles
+                )
+                listed = str((row or {}).get(om.value) or "")
+                known = {item.strip().replace(" ", "") for item in feature_list}
+                added = [
+                    item
+                    for item in listed.split(",")
+                    if item.strip().replace(" ", "") not in known
+                ]
+                if added:
+                    _LOGGER.info(
+                        "%s: feature profiles found only in the full configuration: %s",
+                        self.id,
+                        ", ".join(added),
+                    )
+                    feature_list = [i for i in feature_list if i.strip()] + added
         if feature_list[0] == "":
             _LOGGER.warning("No feature profiles detected, defaulting to Core")
             await self.notify_ha("No feature profiles detected, defaulting to Core")
@@ -1647,7 +1677,14 @@ class ChargePoint(cp):
             return
         connection = self._connection
         generation = self.charger_generation
-        status = await self._recovery_request("soft Reset", call.Reset(ResetType.soft))
+        try:
+            status = await self._recovery_request(
+                "soft Reset", call.Reset(ResetType.soft)
+            )
+        except (ChargerDisconnectedError, ConnectionClosed):
+            # It can restart before its answer is read.
+            _LOGGER.info("%s: connection lost during the soft Reset", self.id)
+            status = ResetStatus.accepted
         if status != ResetStatus.accepted:
             return
         reports = self._status_reports.get(connector_id, 0)
@@ -2203,6 +2240,36 @@ class ChargePoint(cp):
             )
             return False
 
+    async def _full_configuration_row(self, key: str) -> dict | None:
+        """Look a key up in the full configuration list, or None without it.
+
+        For chargers whose answer about a single key is empty or incomplete.
+        The read is a second chance, so its failure counts as an empty list.
+        """
+        now = time.monotonic()
+        if (
+            self._full_configuration is None
+            or now - self._full_configuration[0] > _FULL_CONFIGURATION_AGE
+        ):
+            try:
+                resp = await self.call(call.GetConfiguration())
+            except (TimeoutError, OCPPError) as ex:
+                _LOGGER.debug("%s: full configuration read failed: %r", self.id, ex)
+                resp = None
+            rows = getattr(resp, "configuration_key", None) or []
+            self._full_configuration = (
+                time.monotonic(),
+                {str(row.get(om.key, "")).lower(): row for row in rows},
+            )
+        return self._full_configuration[1].get(str(key).lower())
+
+    def _known_read_only(self, key: str) -> bool:
+        """Return whether the last full configuration read marks a key read-only."""
+        if self._full_configuration is None:
+            return False
+        row = self._full_configuration[1].get(str(key).lower(), {})
+        return bool(row.get(om.readonly.name, False))
+
     async def get_configuration(
         self, key: str = "", match_key: bool = False
     ) -> str | dict | None:
@@ -2215,6 +2282,9 @@ class ChargePoint(cp):
         rather than the first row, and a row without a value reads as "".
         A reply without that row is treated as one without the key, and only
         that key listed as unknown counts as unknown.
+
+        A key answered with nothing, neither a value nor as unknown, is looked
+        up in the full configuration list as well.
         """
         if key == "":
             req = call.GetConfiguration()
@@ -2239,6 +2309,9 @@ class ChargePoint(cp):
                 _LOGGER.debug("Get Configuration returned %d keys", len(result))
                 return result
             value = rows[0][om.value]
+            if value in (None, ""):
+                row = await self._full_configuration_row(key)
+                value = (row or {}).get(om.value) or value
             _LOGGER.debug("Get Configuration for %s: %s", key, value)
             self._metrics[0][cdet.config_response].value = datetime.now(tz=UTC)
             self._metrics[0][cdet.config_response].extra_attr = {key: value}
@@ -2250,8 +2323,13 @@ class ChargePoint(cp):
             _LOGGER.warning("Get Configuration returned unknown key for: %s", key)
             await self.notify_ha(f"Warning: charger reports {key} is unknown")
             return "Unknown"
+        if key and (row := await self._full_configuration_row(key)):
+            value = row.get(om.value) or None
+            _LOGGER.debug("Full configuration for %s: %s", key, value)
+            return value
+        return None
 
-    async def configure(self, key: str, value: str):
+    async def configure(self, key: str, value: str, other_name: str | None = None):
         """Configure charger by setting the key to target value.
 
         First the configuration key is read using GetConfiguration. The key's
@@ -2260,20 +2338,37 @@ class ChargePoint(cp):
 
         If the key has a different value a ChangeConfiguration request is issued.
 
+        With other_name, that key is set instead on a charger that doesn't know
+        the first one but lists the other.
         """
         req = call.GetConfiguration(key=[key])
 
         resp = await self.call(req)
+        rows = resp.configuration_key or []
+        if not any(row.get(om.value) for row in rows):
+            unknown = key in (resp.unknown_key or [])
+            row = None if unknown else await self._full_configuration_row(key)
+            if row is not None:
+                rows = [row]
+            elif other_name and not rows:
+                if await self._full_configuration_row(other_name) is not None:
+                    _LOGGER.info(
+                        "%s: using %s, as the charger has no %s",
+                        self.id,
+                        other_name,
+                        key,
+                    )
+                    return await self.configure(other_name, value)
 
         if resp.unknown_key is not None:
             if key in resp.unknown_key:
                 _LOGGER.warning("%s is unknown (not supported)", key)
                 return "Unknown"
 
-        for key_value in resp.configuration_key:
+        for key_value in rows:
             # If the key already has the targeted value we don't need to set
             # it.
-            if key_value[om.key] == key and key_value[om.value] == value:
+            if key_value[om.key] == key and key_value.get(om.value) == value:
                 return
 
             if key_value.get(om.readonly.name, False):
@@ -2283,6 +2378,7 @@ class ChargePoint(cp):
         req = call.ChangeConfiguration(key=key, value=value)
 
         resp = await self.call(req)
+        self._full_configuration = None
 
         if resp.status in [
             ConfigurationStatus.rejected,

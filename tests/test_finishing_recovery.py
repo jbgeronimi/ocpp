@@ -163,17 +163,28 @@ async def test_accepted_start_without_effect_goes_on(
 @pytest.mark.parametrize(
     "setup_config_entry", [config("cms_direct", **ALL_OFF, **RESET_ON)], indirect=True
 )
+@pytest.mark.parametrize("answers_reset", [True, False])
 @pytest.mark.parametrize(("ignored", "starts"), [(0, 1), (2, 3), (9, 3)])
 async def test_start_is_repeated_until_a_session_begins_after_a_reset(
-    hass, socket_enabled, port, setup_config_entry, caplog, ignored, starts
+    hass,
+    socket_enabled,
+    port,
+    setup_config_entry,
+    caplog,
+    ignored,
+    starts,
+    answers_reset,
 ):
     """The AC307K3 accepts a start right after its reset without acting on it.
 
-    With steps 1 to 3 off, the reset is the first thing sent.
+    With steps 1 to 3 off, the reset is the first thing sent. The charger can
+    restart before its answer to the reset arrives.
     """
     async with stuck_charger(setup_config_entry, port, "reset") as (charger, cp):
         await charge_and_stop(hass, charger, cp)
         charger.ignored_starts_after_boot = ignored
+        if not answers_reset:
+            charger.silent.add("Reset")
         if starts > ignored:
             assert await cp.start_transaction(1) is True
             assert cp._active_tx.get(1)
@@ -359,6 +370,8 @@ async def test_switch_is_off_in_finishing_without_a_stop_transaction(
         await charger.report("Preparing")
         await set_switch(hass, CPID, "charge_control", True)
         state = f"switch.{CPID}_charge_control"
+        # The switch can be on before the charger has reported Charging
+        await wait_until(lambda: cp._metrics[STATUS].value == "Charging")
         await wait_until(lambda: hass.states.get(state).state == "on")
         await charger.report("Finishing")
         await wait_until(lambda: hass.states.get(state).state == "off")
