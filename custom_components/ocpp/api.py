@@ -44,6 +44,7 @@ from .const import (
     ChargerSystemSettings,
     settings_from_config,
 )
+from .exception import ChargerDisconnectedError
 from .enums import (
     HAChargerServices as csvcs,
     HAChargerSession as csess,
@@ -51,6 +52,7 @@ from .enums import (
     Profiles as prof,
 )
 from .chargepoint import SetVariableResult
+from .connection import TolerantServerConnection
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -395,6 +397,7 @@ class CentralSystem:
             ssl=self.ssl_context,
             process_request=self.process_request,
             logger=_WS_LOGGER,
+            create_connection=TolerantServerConnection,
         )
         self._server = server
         return self
@@ -1095,6 +1098,11 @@ class CentralSystem:
                     resp = await self.charge_points[cp_id].unlock(
                         connector_id=connector_id
                     )
+            except (ChargerDisconnectedError, ConnectionClosed) as ex:
+                raise HomeAssistantError(
+                    f"the connection to the charger was lost during the "
+                    f"{service_name} request"
+                ) from ex
             except TimeoutError as ex:
                 # A charger that doesn't answer is reported to the caller instead
                 # of surfacing as an unexpected exception in Home Assistant.
@@ -1223,7 +1231,17 @@ class CentralSystem:
         """Handle the configure service call."""
         key = call.data.get("ocpp_key")
         value = call.data.get("value")
-        result: SetVariableResult = await cp.configure(key, value)
+        result: SetVariableResult | str | None = await cp.configure(key, value)
+        # OCPP 2.x raises this itself. A 1.6 charger's refusal comes back as its
+        # status, or as "Unknown"; None means the key already had the value.
+        if isinstance(result, str):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_variables_error",
+                translation_placeholders={
+                    "message": f"the charger answered {result} to the change of {key}"
+                },
+            )
         return {"reboot_required": result == SetVariableResult.reboot_required}
 
     @check_charger_available

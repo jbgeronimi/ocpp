@@ -65,7 +65,20 @@ If your integration shows extra attributes on the connector status sensor like a
   Set a specific connector to `Unavailable`. If that connector currently has an ongoing session, the change is scheduled and will take effect once the session ends.
 
 * **Charge Control switch**<br>
-  Turning off ends the ongoing charging session (remote stop). The connector typically transitions to `Finishing` and then back to its normal idle state once the cable is unplugged. Turning the switch on again resets the session metrics; the charger returns to its previous state (this does not force a new session to start).
+  On while a session is open, also before the car draws power (`Preparing`). Turning off ends the ongoing charging session (remote stop). The connector typically transitions to `Finishing` and then back to its normal idle state once the cable is unplugged. Turning the switch on again resets the session metrics; the charger returns to its previous state (this does not force a new session to start).
+
+### Chargers that stay in `Finishing` (OCPP 1.6)
+
+Some chargers stay in `Finishing` after a remote stop and then refuse to start until the cable is unplugged. When a start is requested in `Finishing`, by the switch or the `ocpp.start_transaction` action, the integration takes these steps in order and stops at the first one that gets the charger to charge:
+
+1. Ask the charger for its status, in case the last one is out of date, and request the start if it is.
+2. Request the start although the connector is in `Finishing`.
+3. Set the connector `Inoperative` and then `Operative` again, and request the start.
+4. Restart the charger with a soft `Reset`, wait for it to come back, wait 5 more seconds (configurable), and request the start, up to three times until a session begins. This one is off by default, and is skipped while another connector has a session.
+
+Each step has its own option under **Settings > Devices & services > OCPP > Configure**. With all four off, the start is requested once. For a charger that only a restart helps, turn step 4 on and steps 1 to 3 off. A start the charger accepts only counts once a session begins. The switch or action waits for the result: up to 15 seconds for each effect it waits for, and up to two minutes for the restart. A stop, or making the charger or connector unavailable, cancels the attempt.
+
+Each step and the charger's answer is logged at `info` level by `custom_components.ocpp`, and failures as warnings.
 
 
 

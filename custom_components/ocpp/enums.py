@@ -147,6 +147,8 @@ class ConfigurationKey(StrEnum):
     meter_values_sampled_data = "MeterValuesSampledData"
     meter_values_sampled_data_max_length = "MeterValuesSampledDataMaxLength"
     meter_value_sample_interval = "MeterValueSampleInterval"
+    # Not in the specification: what some chargers, like the AC307K3, call it
+    meter_value_interval = "MeterValueInterval"
     minimum_status_duration = "MinimumStatusDuration"
     number_of_connectors = "NumberOfConnectors"
     reset_retries = "ResetRetries"

@@ -47,6 +47,7 @@ from ocpp.v201 import call_result as call_resultv201
 from ocpp.messages import CallError
 from ocpp.exceptions import NotImplementedError
 
+from .exception import ChargerDisconnectedError
 from .enums import (
     HAChargerDetails as cdet,
     HAChargerSession as csess,
@@ -273,6 +274,10 @@ class MeasurandValue:
     location: str | None
 
 
+class _ConnectionLost(CallError):
+    """Stands in for the answer to a request whose connection was lost."""
+
+
 class _DeferSchedule(Exception):
     """Release the call lock before waiting for a pending control command."""
 
@@ -340,6 +345,10 @@ class ChargePoint(cp):
         self._schedule_connections = {}
         self._reconnect_token = None
         self._retirement_tasks: set[asyncio.Task] = set()
+        # The request waiting for an answer, as (unique id, connection).
+        self._awaited: tuple[str, ServerConnection] | None = None
+        # Set by a reconnect until the state has been read again.
+        self._resync_due = False
         self._session_energy_sources: set[int] = set()
 
         # Connector-aware, but backwards compatible:
@@ -409,6 +418,7 @@ class ChargePoint(cp):
             _LOGGER.debug("'%s' starting post connection setup", self.id)
             # What this setup started on, so a late result can be told apart
             connection = self._connection
+            was_open = getattr(connection, "state", None) is State.OPEN
             self.status = STATE_OK
             await self.fetch_supported_features()
             self.num_connectors = await self.get_number_of_connectors()
@@ -445,6 +455,16 @@ class ChargePoint(cp):
                 await self._warn_new_measurands(new_measurands)
 
             await self.set_standard_configuration()
+
+            if self._connection is not connection or (
+                was_open and connection.state is not State.OPEN
+            ):
+                # Reads that failed with the connection fell back to defaults.
+                # Leave setup unfinished, so the next connection repeats it.
+                _LOGGER.debug(
+                    "'%s' connection lost during post connection setup", self.id
+                )
+                return
 
             self.post_connect_success = True
             _LOGGER.debug("'%s' post connection setup completed successfully", self.id)
@@ -902,12 +922,43 @@ class ChargePoint(cp):
         # https://github.com/mobilityhouse/ocpp/issues/104.
         # This code 'unsilences' CallErrors by raising them as exception
         # upon receiving.
-        resp = await super()._get_specific_response(unique_id, timeout)
+        self._awaited = (unique_id, self._connection)
+        try:
+            resp = await super()._get_specific_response(unique_id, timeout)
+        finally:
+            self._awaited = None
 
+        if isinstance(resp, _ConnectionLost):
+            raise ChargerDisconnectedError(resp.error_description)
         if isinstance(resp, CallError):
             raise resp.to_exception()
 
         return resp
+
+    def _fail_awaited_request(self, connection) -> None:
+        """End the wait for an answer that can't arrive on a lost connection.
+
+        Only one request is sent at a time, so waiting out the response timeout
+        would also hold up every request made after the charger is back.
+        """
+        if self._awaited is None or self._awaited[1] is not connection:
+            return
+        unique_id = self._awaited[0]
+        self._awaited = None
+        self._response_queue.put_nowait(
+            _ConnectionLost(
+                unique_id, "InternalError", f"{self.id}: connection to charger lost"
+            )
+        )
+
+    def _drop_late_answers(self) -> None:
+        """Forget answers nobody waits for, so none is read on a new connection."""
+        if self._awaited is None:
+            while not self._response_queue.empty():
+                self._response_queue.get_nowait()
+
+    async def resync_after_reconnect(self):
+        """Read again what the charger may have changed while disconnected."""
 
     async def monitor_connection(self):
         """Monitor the connection, by measuring the connection latency."""
@@ -921,6 +972,9 @@ class ChargePoint(cp):
         await asyncio.sleep(MONITOR_BACKSTOP_DELAY)
         if not self.post_connect_success:
             self.hass.async_create_task(self.post_connect())
+        elif self._resync_due:
+            self._resync_due = False
+            self.hass.async_create_task(self.resync_after_reconnect())
 
         while connection.state is State.OPEN:
             try:
@@ -1117,6 +1171,7 @@ class ChargePoint(cp):
 
     async def _stop_session(self, session):
         """Share teardown and finish it even if a waiter is repeatedly cancelled."""
+        self._fail_awaited_request(session["connection"])
         if session is self._session:
             self.status = STATE_UNAVAILABLE
             # Entities don't poll, so they only learn this from an update.
@@ -1200,6 +1255,8 @@ class ChargePoint(cp):
             if self._reconnect_token is not token:
                 return
             self._reset_protocol_generation_state()
+            self._drop_late_answers()
+            self._resync_due = True
             self.status = STATE_OK
             # A reconnecting charger may stay silent for a long time.
             self.hass.async_create_task(self.update(self.settings.cpid))

@@ -32,6 +32,11 @@ from .const import (
     CONF_NUM_CONNECTORS,
     CONF_OCPP_VERSION,
     CONF_PORT,
+    CONF_RECOVER_FINISHING_STATUS,
+    CONF_RECOVER_FINISHING_START,
+    CONF_RECOVER_FINISHING_AVAILABILITY,
+    CONF_RECOVER_FINISHING_RESET,
+    CONF_RECOVER_FINISHING_RESET_DELAY,
     CONF_RESPONSE_TIMEOUT,
     CONF_AUTHORIZATION_KEY,
     CONF_SESSION_LIMIT_DEFAULT_PROFILE,
@@ -60,6 +65,11 @@ from .const import (
     DEFAULT_NUM_CONNECTORS,
     DEFAULT_OCPP_VERSION,
     DEFAULT_PORT,
+    DEFAULT_RECOVER_FINISHING_STATUS,
+    DEFAULT_RECOVER_FINISHING_START,
+    DEFAULT_RECOVER_FINISHING_AVAILABILITY,
+    DEFAULT_RECOVER_FINISHING_RESET,
+    DEFAULT_RECOVER_FINISHING_RESET_DELAY,
     DEFAULT_RESPONSE_TIMEOUT,
     DEFAULT_AUTHORIZATION_KEY,
     DEFAULT_SESSION_LIMIT_DEFAULT_PROFILE,
@@ -134,6 +144,23 @@ STEP_USER_CP_DATA_SCHEMA = vol.Schema(
             CONF_STACK_LEVEL_BELOW_MAX, default=DEFAULT_STACK_LEVEL_BELOW_MAX
         ): bool,
         vol.Required(CONF_THREE_PHASE_SUPPLY, default=DEFAULT_THREE_PHASE_SUPPLY): bool,
+        vol.Required(
+            CONF_RECOVER_FINISHING_STATUS, default=DEFAULT_RECOVER_FINISHING_STATUS
+        ): bool,
+        vol.Required(
+            CONF_RECOVER_FINISHING_START, default=DEFAULT_RECOVER_FINISHING_START
+        ): bool,
+        vol.Required(
+            CONF_RECOVER_FINISHING_AVAILABILITY,
+            default=DEFAULT_RECOVER_FINISHING_AVAILABILITY,
+        ): bool,
+        vol.Required(
+            CONF_RECOVER_FINISHING_RESET, default=DEFAULT_RECOVER_FINISHING_RESET
+        ): bool,
+        vol.Required(
+            CONF_RECOVER_FINISHING_RESET_DELAY,
+            default=DEFAULT_RECOVER_FINISHING_RESET_DELAY,
+        ): vol.All(int, vol.Range(min=0, max=60)),
         vol.Required(CONF_RESPONSE_TIMEOUT, default=DEFAULT_RESPONSE_TIMEOUT): vol.All(
             int, vol.Range(min=1)
         ),
@@ -159,6 +186,11 @@ _STORED_ONLY_WHEN_CHANGED = {
     CONF_SESSION_LIMIT_DEFAULT_PROFILE: DEFAULT_SESSION_LIMIT_DEFAULT_PROFILE,
     CONF_STACK_LEVEL_BELOW_MAX: DEFAULT_STACK_LEVEL_BELOW_MAX,
     CONF_THREE_PHASE_SUPPLY: DEFAULT_THREE_PHASE_SUPPLY,
+    CONF_RECOVER_FINISHING_STATUS: DEFAULT_RECOVER_FINISHING_STATUS,
+    CONF_RECOVER_FINISHING_START: DEFAULT_RECOVER_FINISHING_START,
+    CONF_RECOVER_FINISHING_AVAILABILITY: DEFAULT_RECOVER_FINISHING_AVAILABILITY,
+    CONF_RECOVER_FINISHING_RESET: DEFAULT_RECOVER_FINISHING_RESET,
+    CONF_RECOVER_FINISHING_RESET_DELAY: DEFAULT_RECOVER_FINISHING_RESET_DELAY,
     CONF_RESPONSE_TIMEOUT: DEFAULT_RESPONSE_TIMEOUT,
     CONF_AUTHORIZATION_KEY: DEFAULT_AUTHORIZATION_KEY,
 }
@@ -559,6 +591,38 @@ class OCPPOptionsFlow(OptionsFlow):
                         CONF_THREE_PHASE_SUPPLY, DEFAULT_THREE_PHASE_SUPPLY
                     ),
                 ): bool,
+                vol.Required(
+                    CONF_RECOVER_FINISHING_STATUS,
+                    default=current.get(
+                        CONF_RECOVER_FINISHING_STATUS, DEFAULT_RECOVER_FINISHING_STATUS
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_RECOVER_FINISHING_START,
+                    default=current.get(
+                        CONF_RECOVER_FINISHING_START, DEFAULT_RECOVER_FINISHING_START
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_RECOVER_FINISHING_AVAILABILITY,
+                    default=current.get(
+                        CONF_RECOVER_FINISHING_AVAILABILITY,
+                        DEFAULT_RECOVER_FINISHING_AVAILABILITY,
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_RECOVER_FINISHING_RESET,
+                    default=current.get(
+                        CONF_RECOVER_FINISHING_RESET, DEFAULT_RECOVER_FINISHING_RESET
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_RECOVER_FINISHING_RESET_DELAY,
+                    default=current.get(
+                        CONF_RECOVER_FINISHING_RESET_DELAY,
+                        DEFAULT_RECOVER_FINISHING_RESET_DELAY,
+                    ),
+                ): vol.All(int, vol.Range(min=0, max=60)),
                 vol.Required(
                     CONF_RESPONSE_TIMEOUT,
                     default=current.get(

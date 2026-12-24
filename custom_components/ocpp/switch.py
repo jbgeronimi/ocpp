@@ -287,6 +287,9 @@ class ChargePointSwitch(RestoreEntity, SwitchEntity):
                 resp = self.central_system.get_metric(
                     self.cpid, self.entity_description.metric_state, metric_conn
                 )
+            if self._transaction_open(resp):
+                self._state = self._last_reported = True
+                return True
             if resp is None:
                 # Nothing reported since startup. A charger need not repeat an
                 # unchanged status when it reconnects, so keep showing the last
@@ -299,6 +302,28 @@ class ChargePointSwitch(RestoreEntity, SwitchEntity):
                 self._state = bool(resp)
             self._last_reported = self._state
         return self._state
+
+    def _transaction_open(self, status: str | None) -> bool:
+        """Return whether the switch's connector has a session to turn off.
+
+        A session can be open before the car draws power, in Preparing. Shown as
+        off, the switch would then offer another start, which the charger
+        refuses. A status that rules a session out wins over a transaction whose
+        StopTransaction is late or lost, so a new start stays possible.
+        """
+        if not self.entity_description.transaction_bound or not self.connector_id:
+            return False
+        if status in (
+            ChargePointStatus.available.value,
+            ChargePointStatus.finishing.value,
+            ChargePointStatus.unavailable.value,
+            ChargePointStatus.reserved.value,
+        ):
+            return False
+        return (
+            self.central_system.session_transaction_id(self.cpid, self.connector_id)
+            is not None
+        )
 
     @property
     def extra_restore_state_data(self) -> OcppSwitchExtraStoredData:
