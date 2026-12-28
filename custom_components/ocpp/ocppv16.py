@@ -1162,6 +1162,45 @@ class ChargePoint(cp):
             "charging_schedule": schedule,
         }
 
+    def effective_limit_amps(self, amps: float) -> float:
+        """Raise a limit below the configured minimum to that minimum.
+
+        A limit the charger can't charge at isn't safe to send: the AC307K3
+        accepts 0 A and then lifts the limit it had, charging at full current.
+        """
+        minimum = float(self.settings.minimum_current)
+        if amps >= minimum:
+            return float(amps)
+        _LOGGER.warning(
+            "%s: a current limit of %s A is below the minimum; using %s A",
+            self.id,
+            amps,
+            minimum,
+        )
+        return minimum
+
+    def _raise_low_limits(self, profile: dict) -> dict:
+        """Apply the minimum current to a custom profile in amps."""
+        schedule = profile.get("chargingSchedule")
+        if (
+            not isinstance(schedule, dict)
+            or schedule.get("chargingRateUnit") != ChargingRateUnitType.amps.value
+            or not isinstance(periods := schedule.get("chargingSchedulePeriod"), list)
+        ):
+            return profile
+        periods = [
+            {**period, "limit": self.effective_limit_amps(period["limit"])}
+            if isinstance(period, dict)
+            and isinstance(period.get("limit"), int | float)
+            and period["limit"] < self.settings.minimum_current
+            else period
+            for period in periods
+        ]
+        return {
+            **profile,
+            "chargingSchedule": {**schedule, "chargingSchedulePeriod": periods},
+        }
+
     async def _resolve_charge_rate(
         self,
         limit_amps: int | float | None,
@@ -1169,6 +1208,8 @@ class ChargePoint(cp):
         conn_id: int,
     ) -> tuple[str, float, int]:
         """Resolve units, electrical conversion and stack level for managed limits."""
+        if limit_amps is not None:
+            limit_amps = self.effective_limit_amps(float(limit_amps))
         rate_units, stack_level = await self._smart_charging_config()
         supports_amps, supports_watts = rate_units
         # Watt-only chargers (Huawei FusionCharge reports "Power") must not
@@ -1185,7 +1226,9 @@ class ChargePoint(cp):
             if limit_amps is not None:
                 limit_value = float(limit_amps)
             elif limit_watts is not None:
-                limit_value = self._watts_to_amps(float(limit_watts), conn_id)
+                limit_value = self.effective_limit_amps(
+                    self._watts_to_amps(float(limit_watts), conn_id)
+                )
             else:
                 limit_value = float(_DEFAULT_LIMIT_AMPS)
         elif limit_watts is not None:
@@ -1434,7 +1477,8 @@ class ChargePoint(cp):
             # managed path, so the action's caller sees why.
             try:
                 req = call.SetChargingProfile(
-                    connector_id=int(conn_id), cs_charging_profiles=profile
+                    connector_id=int(conn_id),
+                    cs_charging_profiles=self._raise_low_limits(profile),
                 )
                 resp = await self.call(req, suppress=False)
                 status = resp.status
@@ -1565,6 +1609,18 @@ class ChargePoint(cp):
         except TimeoutError:
             pass
         return reached()
+
+    def _waiting_for_car(self, connector_id: int) -> bool:
+        """Return whether a session is open but the car draws no power yet.
+
+        A charger stays in Preparing until the car asks for power, which can
+        take minutes when the car is asleep.
+        """
+        return (
+            self._connector_status(connector_id) == ChargePointStatus.preparing
+            and bool(self._active_tx.get(connector_id))
+            and connector_id not in self._tx_indeterminate
+        )
 
     def _cancel_recovery(self, connector_id: int | None) -> None:
         """Give up on starting from Finishing, on one connector or on all."""
@@ -1990,6 +2046,20 @@ class ChargePoint(cp):
             resp,
         )
         if resp.status == RemoteStartStopStatus.accepted:
+            return True
+        elif (
+            id_tag is None
+            and profile is None
+            and self._waiting_for_car(connector_id)
+            and self._session_tokens.get(connector_id) is session
+        ):
+            # The request is sent all the same: a charger that lost the session
+            # in a restart accepts it.
+            _LOGGER.info(
+                "%s: connector %s already has a session and is waiting for the car",
+                self.id,
+                connector_id,
+            )
             return True
         else:
             _LOGGER.warning("Failed with response: %s", resp.status)

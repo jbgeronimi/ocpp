@@ -956,6 +956,11 @@ class CentralSystem:
         _cp_id, _m, cp, _n = self._get_metrics(id)
         return int(getattr(cp, "charger_generation", 0) or 0) if cp else 0
 
+    def effective_limit_amps(self, id: str, amps: float) -> float:
+        """Return the current limit the charger is sent when this one is set."""
+        cp = self.charge_points.get(self.cpids.get(id, id))
+        return float(amps) if cp is None else cp.effective_limit_amps(amps)
+
     def session_limit_available(self, id: str, connector_id: int) -> bool:
         """Whether a connector's session limit can be set right now.
 

@@ -39,6 +39,7 @@ def _mk_number(hass, result=None, error=None, on_write=None, confirmed=32.0):
 
     central = SimpleNamespace(
         set_max_charge_rate_amps=set_max_charge_rate_amps,
+        effective_limit_amps=lambda cpid, amps: float(amps),
         get_available=lambda *a, **k: True,
         get_supported_features=lambda *a, **k: 0xFF,
         get_metric=lambda *a, **k: None,

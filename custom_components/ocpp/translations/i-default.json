@@ -36,6 +36,7 @@
                     "session_limit_default_profile": "Send Session Current Limit as a default profile, settable at any time",
                     "stack_level_below_max": "Charger accepts only stack levels below its reported maximum (OCPP 1.6)",
                     "three_phase_supply": "Charger is fed three-phase",
+                    "minimum_current": "Minimum current limit (A, OCPP 1.6)",
                     "recover_finishing_status": "Start from Finishing, step 1: ask the charger for its status (OCPP 1.6)",
                     "recover_finishing_start": "Start from Finishing, step 2: request the start anyway (OCPP 1.6)",
                     "recover_finishing_availability": "Start from Finishing, step 3: switch the connector off and on again (OCPP 1.6)",
@@ -48,6 +49,7 @@
                 "data_description": {
                     "stack_level_below_max": "Send charging profiles one level below the ChargeProfileMaxStackLevel the charger reports. Enable it if the charger rejects profiles at the level it reports, as Timxon A0, Morek MEV11 and ABB Terra AC do.",
                     "three_phase_supply": "Always convert limits between amps and watts for three phases, including after a restart before any meter values arrive. Enable it for a three-phase charger such as the Huawei SCharger-22KT, and leave it off on a single-phase supply. With it on, a single-phase car on a power-only charger could draw up to three times the current set. After changing it, set the current limits again.",
+                    "minimum_current": "Lower current limits, 0 A included, are raised to this value. Some chargers accept a limit of 0 A and then charge at full current. Set it to 0 for a charger that pauses at 0 A.",
                     "recover_finishing_status": "For chargers that stay in Finishing after a stop and then refuse to start. The steps run in order when a start is requested in Finishing, until charging starts. With all four off, the start is requested once.",
                     "recover_finishing_availability": "Sets the connector Inoperative and then Operative, and requests the start again.",
                     "recover_finishing_reset": "Sends a soft Reset, waits for the charger to come back, and requests the start again. Skipped while another connector is charging. To restart the charger right away, turn this on and turn steps 1 to 3 off.",
@@ -169,6 +171,7 @@
                     "session_limit_default_profile": "Send Session Current Limit as a default profile, settable at any time",
                     "stack_level_below_max": "Charger accepts only stack levels below its reported maximum (OCPP 1.6)",
                     "three_phase_supply": "Charger is fed three-phase",
+                    "minimum_current": "Minimum current limit (A, OCPP 1.6)",
                     "recover_finishing_status": "Start from Finishing, step 1: ask the charger for its status (OCPP 1.6)",
                     "recover_finishing_start": "Start from Finishing, step 2: request the start anyway (OCPP 1.6)",
                     "recover_finishing_availability": "Start from Finishing, step 3: switch the connector off and on again (OCPP 1.6)",
@@ -181,6 +184,7 @@
                 "data_description": {
                     "stack_level_below_max": "Send charging profiles one level below the ChargeProfileMaxStackLevel the charger reports. Enable it if the charger rejects profiles at the level it reports, as Timxon A0, Morek MEV11 and ABB Terra AC do.",
                     "three_phase_supply": "Always convert limits between amps and watts for three phases, including after a restart before any meter values arrive. Enable it for a three-phase charger such as the Huawei SCharger-22KT, and leave it off on a single-phase supply. With it on, a single-phase car on a power-only charger could draw up to three times the current set. After changing it, set the current limits again.",
+                    "minimum_current": "Lower current limits, 0 A included, are raised to this value. Some chargers accept a limit of 0 A and then charge at full current. Set it to 0 for a charger that pauses at 0 A.",
                     "recover_finishing_status": "For chargers that stay in Finishing after a stop and then refuse to start. The steps run in order when a start is requested in Finishing, until charging starts. With all four off, the start is requested once.",
                     "recover_finishing_availability": "Sets the connector Inoperative and then Operative, and requests the start again.",
                     "recover_finishing_reset": "Sends a soft Reset, waits for the charger to come back, and requests the start again. Skipped while another connector is charging. To restart the charger right away, turn this on and turn steps 1 to 3 off.",

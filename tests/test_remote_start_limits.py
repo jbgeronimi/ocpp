@@ -209,8 +209,9 @@ async def test_adjust_after_start(station):
 
 
 async def test_zero_after_conversion(station):
-    """Reject a limit that would round to zero on a current-only station."""
+    """Reject a limit that would round to zero, when none is raised to a minimum."""
     cp, start, frames = station()
+    cp.settings.minimum_current = 0
     cp._rate_units = (True, False)
     with pytest.raises(HomeAssistantError, match="after unit conversion"):
         await start(limit_watts=1)

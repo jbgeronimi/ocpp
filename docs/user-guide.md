@@ -78,6 +78,8 @@ Some chargers stay in `Finishing` after a remote stop and then refuse to start u
 
 Each step has its own option under **Settings > Devices & services > OCPP > Configure**. With all four off, the start is requested once. For a charger that only a restart helps, turn step 4 on and steps 1 to 3 off. A start the charger accepts only counts once a session begins. The switch or action waits for the result: up to 15 seconds for each effect it waits for, and up to two minutes for the restart. A stop, or making the charger or connector unavailable, cancels the attempt.
 
+A session that stays in `Preparing` is waiting for the car, which may be asleep. That is not a failed start: the switch is on, and another start request the charger refuses in this state is not reported as a failure.
+
 Each step and the charger's answer is logged at `info` level by `custom_components.ocpp`, and failures as warnings.
 
 
