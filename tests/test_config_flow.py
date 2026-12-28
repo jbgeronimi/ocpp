@@ -10,6 +10,7 @@ import pytest
 
 from custom_components.ocpp.const import (
     CONF_ENABLE_HA_NOTIFICATIONS,
+    CONF_MINIMUM_CURRENT,
     CONF_NUM_CONNECTORS,
     CONF_SESSION_LIMIT_DEFAULT_PROFILE,
     CONF_STACK_LEVEL_BELOW_MAX,
@@ -695,6 +696,7 @@ async def test_reconfigure_does_not_schedule_second_reload(hass, bypass_get_data
         (CONF_SESSION_LIMIT_DEFAULT_PROFILE, True, False),
         (CONF_STACK_LEVEL_BELOW_MAX, True, False),
         (CONF_THREE_PHASE_SUPPLY, True, False),
+        (CONF_MINIMUM_CURRENT, 0, 6),
         (CONF_RECOVER_FINISHING_STATUS, False, True),
         (CONF_RECOVER_FINISHING_START, False, True),
         (CONF_RECOVER_FINISHING_AVAILABILITY, False, True),

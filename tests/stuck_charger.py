@@ -38,6 +38,7 @@ class StuckCharger:
         self.ignored_starts_after_boot = 0
         # The status when a session begins: Preparing until the car draws power.
         self.status_on_start = "Charging"
+        self.meter_start = 1000
         self.transaction_id = 0
         self.message_id = 0
         # Every key as (value, read-only), and what a request for one key alone
@@ -85,6 +86,41 @@ class StuckCharger:
         await self.send(
             "StatusNotification",
             {"connectorId": 1, "errorCode": "NoError", "status": self.status},
+        )
+
+    async def measure(self, energy: int, current: float) -> None:
+        """Send MeterValues for the open transaction, labelled as the AC307K3 does.
+
+        Energy and total power carry phase L1 although they cover all phases.
+        """
+        volts = {"L1": 237.4, "L2": 235.6, "L3": 232.2}
+        power = sum(volts.values()) * current / 1000
+        samples = [
+            ("Energy.Active.Import.Register", "L1", "Wh", energy),
+            *(("Current.Import", phase, "A", current) for phase in volts),
+            *(("Voltage", phase, "V", value) for phase, value in volts.items()),
+            ("Power.Active.Import", "L1", "kW", round(power, 2)),
+        ]
+        sampled = [
+            {
+                "measurand": measurand,
+                "phase": phase,
+                "unit": unit,
+                "value": str(value),
+                "context": "Sample.Periodic",
+                "format": "Raw",
+            }
+            for measurand, phase, unit, value in samples
+        ]
+        await self.send(
+            "MeterValues",
+            {
+                "connectorId": 1,
+                "transactionId": self.transaction_id,
+                "meterValue": [
+                    {"timestamp": "2026-12-28T09:00:25Z", "sampledValue": sampled}
+                ],
+            },
         )
 
     def names(self) -> list[str]:
@@ -169,7 +205,7 @@ class StuckCharger:
                 {
                     "connectorId": 1,
                     "idTag": payload["idTag"],
-                    "meterStart": 1000,
+                    "meterStart": self.meter_start,
                     "timestamp": "2026-12-23T12:00:00Z",
                 },
             )

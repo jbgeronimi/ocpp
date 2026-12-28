@@ -66,6 +66,7 @@ def cp_v16():
         charge_point_max_profile_absolute=False,
         stack_level_below_max=False,
         three_phase_supply=False,
+        minimum_current=6,
     )
     # set_charge_rate calls these (we’ll monkeypatch per-test):
     # - cp.get_configuration(key)

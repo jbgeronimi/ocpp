@@ -191,7 +191,7 @@ Works, with some firmware quirks worth knowing about. The same behaviour has bee
 
 - In the charger's app, set MODE to ONLINE and enter the address without a scheme, for example `192.168.1.10:9000/central`. The examples shown in the app do not work.
 - The charger sends its closing meter reading after StopTransaction rather than before. This is handled.
-- After a remote stop the connector stays in `Finishing` until the cable is unplugged, and it rejects a remote start while it is in that state. To pause and resume a charge without unplugging, leave the session running and set the maximum current to 0 instead of stopping it.
+- After a remote stop the connector stays in `Finishing` until the cable is unplugged, and it rejects a remote start while it is in that state. To pause and resume a charge without unplugging, leave the session running and set the maximum current to 0 instead of stopping it. For this, set **Minimum current limit** to 0 in the charger options.
 - Firmware 448.3251.0Q03197 returns a corrupted ID tag, truncates configuration values, and occasionally sends a malformed connection request. These have been reported to the vendor.
 
 ## [Rolec EVO](https://www.rolecserv.com/ev-products/evo)

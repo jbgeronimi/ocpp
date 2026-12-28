@@ -27,6 +27,7 @@ CONF_MODE = ha.CONF_MODE
 CONF_MONITORED_VARIABLES = ha.CONF_MONITORED_VARIABLES
 CONF_MONITORED_VARIABLES_AUTOCONFIG = "monitored_variables_autoconfig"
 CONF_NAME = ha.CONF_NAME
+CONF_MINIMUM_CURRENT = "minimum_current"
 CONF_NUM_CONNECTORS = "num_connectors"
 CONF_OCPP_VERSION = "ocpp_version"
 CONF_PASSWORD = ha.CONF_PASSWORD
@@ -61,6 +62,7 @@ DEFAULT_CPID = "charger"
 DEFAULT_ENABLE_HA_NOTIFICATIONS = True
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_MAX_CURRENT = 32
+DEFAULT_MINIMUM_CURRENT = 6
 DEFAULT_NUM_CONNECTORS = 1
 DEFAULT_PORT = 9000
 DEFAULT_RECOVER_FINISHING_STATUS = True
@@ -227,6 +229,8 @@ class ChargerSystemSettings:
     # Convert limits between amps and watts for three phases, whatever the
     # per-phase meter values show.
     three_phase_supply: bool = DEFAULT_THREE_PHASE_SUPPLY
+    # OCPP 1.6: raise lower current limits to this many amps; 0 sends them as is.
+    minimum_current: int = DEFAULT_MINIMUM_CURRENT
     # Seconds to wait for the charger to answer a request.
     response_timeout: int = DEFAULT_RESPONSE_TIMEOUT
     # OCPP 1.6: what to try, in this order, when a start is requested while the

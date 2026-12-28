@@ -1585,6 +1585,10 @@ class ChargePoint(cp):
                 best = max(best, count)
         return best or _DEFAULT_PHASES
 
+    def effective_limit_amps(self, amps: float) -> float:
+        """Return the current limit that is sent when this one is asked for."""
+        return float(amps)
+
     def _amps_to_watts(self, amps: float, conn_id: int) -> float:
         """Convert current to power with the shared electrical assumptions."""
         return float(

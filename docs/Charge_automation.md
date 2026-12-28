@@ -150,6 +150,12 @@ Some chargers refuse both the station-wide `ChargePointMaxProfile` and a transac
 
 Essentially, the slider in your GUI maintains control over the absolute maximum current the charger can utilize.
 
+### Minimum current limit (OCPP 1.6)
+
+Some chargers accept a limit of 0 A and then charge at full current, as if there were no limit. The AC307K3 (firmware 1100237-10 1.1.0) does. Current limits below **Minimum current limit** in the charger options, 6 A by default, are therefore raised to it, with a warning in the log. This applies to both sliders, `ocpp.set_charge_rate`, a limited `ocpp.start_transaction` and the periods of a `custom_profile` in amps. The sliders show the value that was sent. A `custom_profile` in watts is sent as it is, and so is a watt limit for a charger that only takes watts.
+
+A limit of 0 A then does not pause charging. Set the option to 0 for a charger that does pause at 0 A, such as the [Ocular LTE Plus v3](supported-devices.md). For one that doesn't, stop the session, and see [Chargers that stay in `Finishing`](user-guide.md#chargers-that-stay-in-finishing-ocpp-16) if it won't start again.
+
 ### What `ocpp.set_charge_rate` does with `limit_amps`
 
 Before writing a profile by hand it is worth knowing what the built-in action does, because it is not simply a session-scoped limit.

@@ -331,7 +331,7 @@ class ChargePointNumber(RestoreNumber, NumberEntity):
           error, because the number is the only thing telling the user what
           the circuit is doing. Keeping the value only logged the problem.
         """
-        target = float(value)
+        target = self.central_system.effective_limit_amps(self.cpid, value)
         self._request_seq += 1
         seq = self._request_seq
         self._attr_native_value = target
@@ -565,7 +565,7 @@ class SessionCurrentLimitNumber(NumberEntity):
             if check is not None:
                 check()
             self._begin_set()
-            target = float(value)
+            target = self.central_system.effective_limit_amps(self.cpid, value)
             self._attr_native_value = target
             self.async_write_ha_state()
             try:
